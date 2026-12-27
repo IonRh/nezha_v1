@@ -110,6 +110,7 @@ services:
 | `NZ_agentsecretkey` | 启用自监控 agent 时必填 | 自监控 agent 的密钥 | 需与面板后台设置的 `agent_secret_key` 一致；不启用 agent 时无需设置 |
 | `Force_Auth` | 可选 | 是否允许访客可见 | `true`=访客可见；`false`=需要登录，默认 `false` |
 | `DASHBOARD_VERSION` | 可选 | 固定面板版本 | 例如 `v2.14.0`；设置后跳过自动更新 |
+| `NZ_GH_PROXY` | 可选 | GitHub release 下载加速前缀 | 例如 `https://ghfast.top`；仅用于 dashboard / agent / cloudflared 的 release 下载，为空时直连 github.com |
 
 ### 访问与自监控
 

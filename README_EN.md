@@ -111,6 +111,7 @@ Environment variable names are case-sensitive. Use them exactly as shown.
 | `NZ_agentsecretkey` | Required when the self-monitoring agent is enabled | Secret key for the self-monitoring agent | Must match `agent_secret_key` configured in the panel; not needed when the agent is disabled |
 | `Force_Auth` | Optional | Whether visitors can view the dashboard | `true` = visitors can view it; `false` = login required; default is `false` |
 | `DASHBOARD_VERSION` | Optional | Pin the dashboard version | Example: `v2.14.0`; when set, automatic updates are skipped |
+| `NZ_GH_PROXY` | Optional | Proxy prefix to accelerate GitHub release downloads | Example: `https://ghfast.top`; applies only to release downloads of dashboard / agent / cloudflared; when empty, downloads go directly to github.com |
 
 ### Access and Self-Monitoring
 

@@ -4,6 +4,11 @@ set -e
 WORK_DIR=/app
 cd "$WORK_DIR"
 
+# GitHub 加速前缀（如 https://ghfast.top ），仅用于 release 下载；
+# 为空时直接从 github.com 下载
+GH_PROXY="${NZ_GH_PROXY:-}"
+GH_PROXY="${GH_PROXY%/}"
+
 # 检测架构
 case $(uname -m) in
     x86_64)  ARCH="amd64" ;;
@@ -36,7 +41,7 @@ update_component() {
     [ "$local_ver" = "$remote_ver" ] && return 1
 
     echo "更新 $component: $local_ver -> $remote_ver"
-    wget -q "https://github.com/$repo/releases/latest/download/$filename" -O "$filename"
+    wget -q "${GH_PROXY:+$GH_PROXY/}https://github.com/$repo/releases/latest/download/$filename" -O "$filename"
     unzip -qo "$filename" -d "$WORK_DIR" && rm -f "$filename"
 }
 

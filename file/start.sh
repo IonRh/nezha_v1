@@ -14,6 +14,11 @@ THEME_ID="custom-theme"
 FRONTENDS_DIR="/app/data/frontends"
 THEME_DIR="$FRONTENDS_DIR/$THEME_ID"
 
+# GitHub 加速前缀（如 https://ghfast.top ），仅用于 release 下载；
+# 为空时直接从 github.com 下载
+GH_PROXY="${NZ_GH_PROXY:-}"
+GH_PROXY="${GH_PROXY%/}"
+
 # 检测架构
 case $(uname -m) in
     x86_64)  ARCH="amd64" ;;
@@ -236,15 +241,16 @@ download_agent_dashboard() {
     else
         local dash_url="https://github.com/nezhahq/nezha/releases/download/$DASHBOARD_VERSION/$dash_file"
     fi
+    local agent_url="https://github.com/nezhahq/agent/releases/latest/download/$agent_file"
 
     echo "Downloading dashboard..."
-    wget -q "$dash_url" -O "$dash_file" || { echo "Error downloading dashboard"; exit 1; }
+    wget -q "${GH_PROXY:+$GH_PROXY/}$dash_url" -O "$dash_file" || { echo "Error downloading dashboard"; exit 1; }
     unzip -qo "$dash_file" -d "$WORK_DIR" && rm -f "$dash_file"
 
     # 仅在同时设置了 IDU 与 NZ_DOMAIN 时下载 agent
     if [ -n "$IDU" ] && [ -n "$NZ_DOMAIN" ]; then
         echo "Downloading agent..."
-        wget -q "https://github.com/nezhahq/agent/releases/latest/download/$agent_file" -O "$agent_file" || { echo "Error downloading agent"; exit 1; }
+        wget -q "${GH_PROXY:+$GH_PROXY/}$agent_url" -O "$agent_file" || { echo "Error downloading agent"; exit 1; }
         unzip -qo "$agent_file" -d "$WORK_DIR" && rm -f "$agent_file"
     else
         echo "未设置 IDU 或 NZ_DOMAIN，跳过 agent 安装"
@@ -480,7 +486,7 @@ main() {
     # 仅在设置了 ARGO_AUTH 时下载 cloudflared
     if [ -n "$ARGO_AUTH" ]; then
         local cf_bin="cloudflared-linux-${ARCH}"
-        [ ! -f "$cf_bin" ] && wget -q "https://github.com/cloudflare/cloudflared/releases/latest/download/$cf_bin"
+        [ ! -f "$cf_bin" ] && wget -q "${GH_PROXY:+$GH_PROXY/}https://github.com/cloudflare/cloudflared/releases/latest/download/$cf_bin"
         chmod +x "$cf_bin"
     fi
 
