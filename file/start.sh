@@ -231,6 +231,31 @@ apply_extra_user_theme() {
     rm -rf "$theme_tmp"
 }
 
+download_with_retry() {
+    local url="$1" output="$2" attempts="${3:-3}" i
+
+    for i in $(seq 1 "$attempts"); do
+        if wget -q -T 30 -t 1 "$url" -O "$output" && [ -s "$output" ]; then
+            return 0
+        fi
+        echo "Warning: 下载失败（第 $i/$attempts 次）：$url"
+        [ "$i" -lt "$attempts" ] && sleep 5
+    done
+    rm -f "$output"
+    return 1
+}
+
+try_download() {
+    local url="$1" output="$2"
+
+    # 配了加速前缀时先走前缀，失败再回退直连
+    if [ -n "$GH_PROXY" ]; then
+        download_with_retry "$GH_PROXY/$url" "$output" 2 && return 0
+        echo "加速前缀下载失败，尝试直连 GitHub..."
+    fi
+    download_with_retry "$url" "$output" 3
+}
+
 download_agent_dashboard() {
     local dash_file="dashboard-linux-${ARCH}.zip"
     local agent_file="nezha-agent_linux_${ARCH}.zip"
@@ -244,13 +269,13 @@ download_agent_dashboard() {
     local agent_url="https://github.com/nezhahq/agent/releases/latest/download/$agent_file"
 
     echo "Downloading dashboard..."
-    wget -q "${GH_PROXY:+$GH_PROXY/}$dash_url" -O "$dash_file" || { echo "Error downloading dashboard"; exit 1; }
+    try_download "$dash_url" "$dash_file" || { echo "Error downloading dashboard（可设置 NZ_GH_PROXY 加速，如 https://ghfast.top）"; exit 1; }
     unzip -qo "$dash_file" -d "$WORK_DIR" && rm -f "$dash_file"
 
     # 仅在同时设置了 IDU 与 NZ_DOMAIN 时下载 agent
     if [ -n "$IDU" ] && [ -n "$NZ_DOMAIN" ]; then
         echo "Downloading agent..."
-        wget -q "${GH_PROXY:+$GH_PROXY/}$agent_url" -O "$agent_file" || { echo "Error downloading agent"; exit 1; }
+        try_download "$agent_url" "$agent_file" || { echo "Error downloading agent（可设置 NZ_GH_PROXY 加速，如 https://ghfast.top）"; exit 1; }
         unzip -qo "$agent_file" -d "$WORK_DIR" && rm -f "$agent_file"
     else
         echo "未设置 IDU 或 NZ_DOMAIN，跳过 agent 安装"
@@ -259,8 +284,10 @@ download_agent_dashboard() {
 }
 
 setup_ssl() {
+    # 未设置 NZ_DOMAIN 时使用占位 CN，避免 openssl 警告
+    local ssl_cn="${NZ_DOMAIN:-nezha.local}"
     openssl genrsa -out "$WORK_DIR/nezha.key" 2048
-    openssl req -new -key "$WORK_DIR/nezha.key" -out "$WORK_DIR/nezha.csr" -subj "/CN=$NZ_DOMAIN"
+    openssl req -new -key "$WORK_DIR/nezha.key" -out "$WORK_DIR/nezha.csr" -subj "/CN=$ssl_cn"
     openssl x509 -req -days 3650 -in "$WORK_DIR/nezha.csr" -signkey "$WORK_DIR/nezha.key" -out "$WORK_DIR/nezha.pem"
     chmod 600 "$WORK_DIR/nezha.key"
     chmod 644 "$WORK_DIR/nezha.pem"
@@ -486,7 +513,7 @@ main() {
     # 仅在设置了 ARGO_AUTH 时下载 cloudflared
     if [ -n "$ARGO_AUTH" ]; then
         local cf_bin="cloudflared-linux-${ARCH}"
-        [ ! -f "$cf_bin" ] && wget -q "${GH_PROXY:+$GH_PROXY/}https://github.com/cloudflare/cloudflared/releases/latest/download/$cf_bin"
+        [ ! -f "$cf_bin" ] && try_download "https://github.com/cloudflare/cloudflared/releases/latest/download/$cf_bin" "$cf_bin"
         chmod +x "$cf_bin"
     fi
 
