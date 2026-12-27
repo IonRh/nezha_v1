@@ -26,7 +26,7 @@ If TSDB is enabled, you can also persist `/app/tsdb`.
 
 ### Minimal Example
 
-This example starts only the dashboard, without Tunnel, TSDB, or backup.
+This example starts only the dashboard, without Tunnel, TSDB, or backup. `NZ_agentsecretkey` is not needed unless you enable the self-monitoring agent.
 
 ```bash
 docker run -d \
@@ -34,7 +34,6 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:80 \
   -v $(pwd)/data:/app/data \
-  -e NZ_agentsecretkey='YOUR_AGENT_SECRET_KEY' \
   -e Force_Auth='false' \
   kwxos/newzhav1:latest
 ```
@@ -43,7 +42,7 @@ After startup, access the dashboard through the mapped host port, for example: `
 
 ### Common Full Example
 
-This example enables Tunnel, the self-monitoring agent, and GitHub backup.
+This example enables Tunnel and the self-monitoring agent (use the panel's built-in official backup first; no extra variables are needed).
 
 ```bash
 docker run -d \
@@ -55,10 +54,6 @@ docker run -d \
   -e NZ_DOMAIN='nezha.example.com' \
   -e NZ_agentsecretkey='YOUR_AGENT_SECRET_KEY' \
   -e IDU='YOUR_AGENT_UUID' \
-  -e GITHUB_USERNAME='YOUR_GH_USER' \
-  -e REPO_NAME='YOUR_BACKUP_REPO' \
-  -e GITHUB_TOKEN='YOUR_GH_TOKEN' \
-  -e ZIP_PASSWORD='YOUR_ZIP_PASSWORD' \
   kwxos/newzhav1:latest
 ```
 
@@ -75,17 +70,18 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      NZ_agentsecretkey: "YOUR_AGENT_SECRET_KEY"
       # Set to true to require login for visitors
       # Force_Auth: "false"
 
       # Optional: Cloudflare Tunnel + self-monitoring agent
+      # (NZ_agentsecretkey is required when the agent is enabled)
       # ARGO_AUTH: "YOUR_CF_TUNNEL_TOKEN"
       # NZ_DOMAIN: "nezha.example.com"
       # IDU: "YOUR_AGENT_UUID"
+      # NZ_agentsecretkey: "YOUR_AGENT_SECRET_KEY"
 
       # Optional: pin dashboard version
-      # DASHBOARD_VERSION: "v1.5.11"
+      # DASHBOARD_VERSION: "v2.14.0"
 
       # Optional: custom user theme
       # NZ_EXTRA_USER_THEME: "https://github.com/fl0w1nd/Lotus/releases/latest/download/dist.zip"
@@ -95,12 +91,14 @@ services:
       # NZ_TSDB_DATA_PATH: "/app/data/tsdb"
       # NZ_TSDB_RETENTION_DAYS: "7"
 
-      # Optional: GitHub backup
+      # Optional: GitHub backup (fallback; prefer the panel's built-in official backup)
       # GITHUB_USERNAME: "YOUR_GH_USER"
       # REPO_NAME: "YOUR_BACKUP_REPO"
       # GITHUB_TOKEN: "YOUR_GH_TOKEN"
       # ZIP_PASSWORD: "YOUR_ZIP_PASSWORD"
 ```
+
+> Backup strategy: **prefer the new panel's built-in official backup** (configure it under `Settings → Backup`; encrypted backups to S3-compatible storage with one-click restore in the panel). GitHub backup is the fallback for setups without S3-compatible storage, or when you want fully automatic restore at container startup.
 
 ## Environment Variables
 
@@ -110,9 +108,9 @@ Environment variable names are case-sensitive. Use them exactly as shown.
 
 | Variable | Required | Purpose | Notes |
 | --- | --- | --- | --- |
-| `NZ_agentsecretkey` | Required | Agent secret key | Must match `agentsecretkey` in the dashboard config |
+| `NZ_agentsecretkey` | Required when the self-monitoring agent is enabled | Secret key for the self-monitoring agent | Must match `agent_secret_key` configured in the panel; not needed when the agent is disabled |
 | `Force_Auth` | Optional | Whether visitors can view the dashboard | `true` = visitors can view it; `false` = login required; default is `false` |
-| `DASHBOARD_VERSION` | Optional | Pin the dashboard version | Example: `v1.5.11`; when set, automatic updates are skipped |
+| `DASHBOARD_VERSION` | Optional | Pin the dashboard version | Example: `v2.14.0`; when set, automatic updates are skipped |
 
 ### Access and Self-Monitoring
 
@@ -171,7 +169,6 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:80 \
   -v $(pwd)/data:/app/data \
-  -e NZ_agentsecretkey='YOUR_AGENT_SECRET_KEY' \
   -e NZ_EXTRA_USER_THEME='https://github.com/fl0w1nd/Lotus/releases/latest/download/dist.zip' \
   kwxos/newzhav1:latest
 ```
@@ -209,7 +206,6 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:80 \
   -v $(pwd)/data:/app/data \
-  -e NZ_agentsecretkey='YOUR_AGENT_SECRET_KEY' \
   -e NZ_ENABLE_TSDB='true' \
   kwxos/newzhav1:latest
 ```
@@ -222,7 +218,6 @@ docker run -d \
   --restart unless-stopped \
   -p 8080:80 \
   -v $(pwd)/data:/app/data \
-  -e NZ_agentsecretkey='YOUR_AGENT_SECRET_KEY' \
   -e NZ_ENABLE_TSDB='true' \
   -e NZ_TSDB_RETENTION_DAYS='90' \
   -e NZ_TSDB_MAX_MEMORY_MB='512' \
@@ -232,13 +227,22 @@ docker run -d \
 Notes:
 
 - The default TSDB directory is `/app/tsdb`
-- If you want TSDB data included in the existing GitHub backup, explicitly set the path to `/app/data/tsdb`
+- If you want TSDB data included in backups, explicitly set the path to `/app/data/tsdb`
 - If your restored `config.yaml` already contains a `tsdb:` block and you do not want to overwrite it, do not set `NZ_ENABLE_TSDB` or any `NZ_TSDB_*` variables
 - After enabling TSDB, Nezha will switch to TSDB for historical metrics; old service monitor history is not migrated automatically
 
-### GitHub Backup / Restore
+### Backup / Restore
 
-When all four backup variables are provided, the container enables automatic backup and startup restore.
+**Prefer the new panel's built-in official backup** (recommended, no environment variables needed):
+
+- Configure S3-compatible storage under `Settings → Backup` in the panel (Cloudflare R2, MinIO, Aliyun OSS, B2, etc.)
+- Backup contents: the whole `data` directory + `sqlite.db` (consistent snapshot) + `config.yaml`, stored encrypted
+- Supports scheduled backups, one-click restore in the panel (the dashboard restarts automatically after a restore; the container's built-in watchdog brings it back up), and downloading backup files
+- With `/app/data` persisted, the official backup adds off-site disaster recovery; without persistence, the official backup alone also solves data retention
+
+#### GitHub Backup / Restore (Fallback)
+
+Best for setups without S3-compatible storage, or when you want fully automatic restore at container startup without any manual steps. When all four backup variables are provided, the container enables automatic backup and startup restore; when omitted, backup and restore are skipped entirely. It can coexist with the official backup, but using just one is usually enough.
 
 Backup behavior:
 
@@ -270,7 +274,7 @@ This section is for platforms that can deploy directly from a Docker image. Ther
 - Image: `kwxos/newzhav1:latest`
 - Port: the container listens on `80`
 - Persistence: mount `/app/data` whenever possible
-- If you do not use persistent storage, GitHub backup should be enabled
+- If you do not use persistent storage, backups must be enabled (prefer the panel's built-in official backup, or use GitHub backup)
 
 > This project is usually exposed externally through Cloudflare Tunnel, but many platforms still require an internal listening port to be declared. That port is `80` here.
 
@@ -297,11 +301,13 @@ This section is for platforms that can deploy directly from a Docker image. Ther
 - What happens if `ARGO_AUTH` is not set?
   - `cloudflared` will not be downloaded or started, and the dashboard will only be accessible through the mapped container port.
 - What happens if `IDU` or `NZ_DOMAIN` is not set?
-  - `nezha-agent` will not be downloaded or started, and only the dashboard will run. If you want self-monitoring, set both variables.
+  - `nezha-agent` will not be downloaded or started, and only the dashboard will run. If you want self-monitoring, set both variables and `NZ_agentsecretkey`.
+- Can I leave `NZ_agentsecretkey` unset?
+  - Yes. It is only required when the self-monitoring agent is enabled (both `IDU` and `NZ_DOMAIN` set) to authenticate the agent against the dashboard; the agent secret key itself is managed in the panel's settings.
 - I do not want backup. Do I need to configure the GitHub backup variables?
-  - No. If the four backup variables are not set, both backup and restore are skipped entirely.
+  - No. If the four backup variables are not set, both backup and restore are skipped entirely. Using the panel's built-in official backup is recommended instead.
 - The agent is not reporting / connection failed?
-  - First check whether `NZ_DOMAIN` is reachable from the public internet on port 443, and whether `NZ_agentsecretkey` matches the dashboard configuration.
+  - First check whether `NZ_DOMAIN` is reachable from the public internet on port 443, and whether `NZ_agentsecretkey` matches the agent secret key in the panel's settings.
 - Will the dashboard die after triggering "Database Compaction" or the built-in "Backup Restore" in the panel?
   - No. The new panel exits on purpose during these operations and waits for an external supervisor; the container ships with a background watchdog that brings the dashboard back within about 30 seconds.
 - Can the new panel's "Frontend Management" be used together with `NZ_EXTRA_USER_THEME`?

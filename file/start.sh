@@ -417,7 +417,12 @@ SSLEOF
 }
 
 check_env_variables() {
-    [ -z "$NZ_agentsecretkey" ] && { echo "Error: NZ_agentsecretkey not set"; exit 1; }
+    # 仅在启用自监控 agent（同时设置 IDU 与 NZ_DOMAIN）时才必须提供 agent 密钥；
+    # 只跑 dashboard 时面板后台会自行管理 agent_secret_key，无需该变量
+    if [ -n "$IDU" ] && [ -n "$NZ_DOMAIN" ] && [ -z "$NZ_agentsecretkey" ]; then
+        echo "Error: 启用自监控 agent 时需要设置 NZ_agentsecretkey"
+        exit 1
+    fi
 }
 
 start_services() {
