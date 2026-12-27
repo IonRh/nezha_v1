@@ -126,7 +126,7 @@ Environment variable names are case-sensitive. Use them exactly as shown.
 
 | Variable | Required | Purpose | Notes |
 | --- | --- | --- | --- |
-| `NZ_EXTRA_USER_THEME` | Optional | Download URL of a custom user theme zip | When set, it overwrites `/app/user-dist`; when omitted, the existing `user-dist` is preserved |
+| `NZ_EXTRA_USER_THEME` | Optional | Download URL of a custom user theme zip | Installed into `/app/data/frontends/custom-theme` (the new panel's frontend store) and selected via `user_template` |
 
 ### TSDB
 
@@ -153,12 +153,15 @@ Environment variable names are case-sensitive. Use them exactly as shown.
 
 ### Custom Theme
 
+The new panel (v2+) loads themes through its built-in "Frontend Management" system: a theme is installed into `data/frontends/<id>/dist` with a `metadata.json` file, and selected via `user_template` in `config.yaml`. This image is adapted to that mechanism.
+
 When `NZ_EXTRA_USER_THEME` is set to a downloadable zip URL, the container will automatically:
 
 1. Download the theme package
 2. Extract it into a temporary directory
 3. Detect the theme root automatically
-4. Overwrite `/app/user-dist`
+4. Install it into `/app/data/frontends/custom-theme/dist` and generate `metadata.json`
+5. Set `user_template: custom-theme` in `config.yaml`
 
 Example:
 
@@ -177,8 +180,10 @@ Notes:
 
 - No manual `unzip` or `cp` steps are required
 - Both flat zip layouts and one-level wrapper directory layouts are supported
-- If `NZ_EXTRA_USER_THEME` is not set and `/app/user-dist` already exists, startup and automatic updates will try to preserve it
-- If `NZ_EXTRA_USER_THEME` is set, the downloaded theme will overwrite the existing `/app/user-dist`
+- The theme lives inside `/app/data` (the persistent directory), so it survives dashboard upgrades and container recreation
+- If download or extraction fails, the existing theme is kept as is
+- A legacy theme placed in `/app/user-dist` by an older image is migrated automatically at startup
+- You can also install themes online via the panel (`Settings → Frontend Management`) without this variable; the two mechanisms do not conflict
 
 ### TSDB
 
@@ -244,8 +249,9 @@ Backup behavior:
 
 Backup contents:
 
-- `/app/data`
+- `/app/data` (including the new panel's `data/frontends` custom themes)
 - Generated `config.yml` inside the container
+- Before archiving, history tables are cleared: `service_histories`, `transfers`, plus the new panel's `server_snapshots` and `online_sessions`, to keep the backup small
 
 Notes:
 
@@ -296,6 +302,10 @@ This section is for platforms that can deploy directly from a Docker image. Ther
   - No. If the four backup variables are not set, both backup and restore are skipped entirely.
 - The agent is not reporting / connection failed?
   - First check whether `NZ_DOMAIN` is reachable from the public internet on port 443, and whether `NZ_agentsecretkey` matches the dashboard configuration.
+- Will the dashboard die after triggering "Database Compaction" or the built-in "Backup Restore" in the panel?
+  - No. The new panel exits on purpose during these operations and waits for an external supervisor; the container ships with a background watchdog that brings the dashboard back within about 30 seconds.
+- Can the new panel's "Frontend Management" be used together with `NZ_EXTRA_USER_THEME`?
+  - Yes. The theme installed via the variable is registered as `custom-theme` and written into `user_template`. If you switch to another theme in the panel later, a container restart will switch it back to `custom-theme`; remove `NZ_EXTRA_USER_THEME` if you want to keep another theme permanently.
 
 ## Reference for Variable Acquisition
 

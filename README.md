@@ -153,12 +153,15 @@ services:
 
 ### 自定义主题
 
+新版面板（v2+）使用「前端管理」机制加载主题：主题安装到 `data/frontends/<id>/dist` 并附带 `metadata.json`，面板启动时通过 `config.yaml` 的 `user_template` 选择。本镜像已适配该机制。
+
 通过 `NZ_EXTRA_USER_THEME` 传入 zip 下载地址后，容器会在启动时自动：
 
 1. 下载主题包
 2. 解压到临时目录
 3. 自动识别主题根目录
-4. 覆盖 `/app/user-dist`
+4. 安装到 `/app/data/frontends/custom-theme/dist` 并生成 `metadata.json`
+5. 在 `config.yaml` 中设置 `user_template: custom-theme`
 
 示例：
 
@@ -177,8 +180,10 @@ docker run -d \
 
 - 不需要手工执行 `unzip` 和 `cp`
 - 支持 zip 根目录直接是前端文件，也支持多一层外层目录的发布结构
-- 不设置 `NZ_EXTRA_USER_THEME` 时，如果容器内已经有 `/app/user-dist`，启动和自动更新都会尽量保留它
-- 设置了 `NZ_EXTRA_USER_THEME` 时，会以下载到的主题覆盖现有 `/app/user-dist`
+- 主题存放在 `/app/data`（持久化目录）内，dashboard 升级和容器重建都不会丢失
+- 下载或解压失败时保留现有主题，不会清空
+- 旧版容器放置在 `/app/user-dist` 的主题会在启动时自动迁移到新目录
+- 也可以不依赖环境变量，直接在面板后台 `设置 → 前端管理` 在线安装主题；两者互不冲突
 
 ### TSDB
 
@@ -244,8 +249,9 @@ docker run -d \
 
 备份内容：
 
-- `/app/data`
+- `/app/data`（含新版面板的 `data/frontends` 自定义主题）
 - 容器内生成的 `config.yml`
+- 备份前会清理历史数据表：`service_histories`、`transfers`，以及新版面板新增的 `server_snapshots`、`online_sessions`，避免备份包膨胀
 
 注意：
 
@@ -296,6 +302,10 @@ docker run -d \
   - 不需要。四个备份变量不填则完全跳过备份和恢复流程。
 - 探针不上报 / 连接失败？
   - 优先检查 `NZ_DOMAIN` 是否可从公网 443 访问，以及 `NZ_agentsecretkey` 是否与面板配置一致。
+- 在面板后台点了「数据库压缩」或「内置备份恢复」后面板会不会挂掉？
+  - 不会。新版面板执行这类操作会主动退出并等待外部重启，容器内置了后台守护进程，约 30 秒内会自动拉起 dashboard。
+- 新版面板的「前端管理」和 `NZ_EXTRA_USER_THEME` 能一起用吗？
+  - 能。环境变量方式安装的主题会注册为 `custom-theme` 并写入 `user_template`；如果之后在面板里切换了其它主题，容器重启时会被环境变量重新切回 `custom-theme`，如需长期使用其它主题请移除 `NZ_EXTRA_USER_THEME`。
 
 ## 变量获取参考
 

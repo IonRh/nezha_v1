@@ -27,6 +27,9 @@ if [ -f "$TEMP_DIR/data/sqlite.db" ]; then
     sqlite3 sqlite.db ".recover" | sqlite3 sqlite.db.new && mv sqlite.db.new sqlite.db || true
     sqlite3 sqlite.db "DELETE FROM service_histories;" 2>/dev/null || true
     sqlite3 sqlite.db "DELETE FROM transfers;" 2>/dev/null || true
+    # 新版面板新增的大表：30 秒粒度的服务器快照与在线会话记录，避免备份包膨胀
+    sqlite3 sqlite.db "DELETE FROM server_snapshots;" 2>/dev/null || true
+    sqlite3 sqlite.db "DELETE FROM online_sessions;" 2>/dev/null || true
 fi
 
 # 打包

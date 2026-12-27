@@ -6,6 +6,14 @@ export TZ='Asia/Shanghai'
 WORK_DIR=/app
 CONFIG_FILE="/app/data/config.yaml"
 
+# 新版面板（v2+）自定义主题目录：不再读取 /app/user-dist，
+# 而是 <config 目录>/frontends/<id>/dist + metadata.json，并在
+# config.yaml 中通过 user_template 选择。data 目录持久化且随备份保存，
+# 主题可跨镜像升级保留。
+THEME_ID="custom-theme"
+FRONTENDS_DIR="/app/data/frontends"
+THEME_DIR="$FRONTENDS_DIR/$THEME_ID"
+
 # 检测架构
 case $(uname -m) in
     x86_64)  ARCH="amd64" ;;
@@ -114,6 +122,16 @@ EOF
             echo "TSDB 未配置，保持不变"
         fi
     fi
+
+    # 新版面板主题：已安装自定义主题时把 user_template 指向它
+    if [ -f "$THEME_DIR/dist/index.html" ]; then
+        if grep -q "^user_template:" "$CONFIG_FILE"; then
+            sed -i "s/^user_template:.*/user_template: $THEME_ID/" "$CONFIG_FILE"
+        else
+            echo "user_template: $THEME_ID" >> "$CONFIG_FILE"
+        fi
+        echo "用户主题已设置为 $THEME_ID"
+    fi
 }
 
 detect_theme_root() {
@@ -136,45 +154,49 @@ detect_theme_root() {
     printf '%s\n' "$theme_tmp"
 }
 
-preserve_existing_user_theme() {
-    local theme_backup="$WORK_DIR/.preserved-user-dist"
+write_theme_metadata() {
+    local version="$1"
 
-    rm -rf "$theme_backup"
-    [ ! -d "$WORK_DIR/user-dist" ] && return 1
-
-    cp -r "$WORK_DIR/user-dist" "$theme_backup"
+    # 新版面板启动时校验 metadata.json：path 必须等于目录名、custom=true
+    jq -n --arg path "$THEME_ID" \
+          --arg name "Custom Theme" \
+          --arg repo "${NZ_EXTRA_USER_THEME:-legacy-user-dist}" \
+          --arg ver "$version" \
+          '{path: $path, name: $name, repository: $repo, version: $ver, custom: true}' \
+        > "$THEME_DIR/metadata.json"
 }
 
-restore_preserved_user_theme() {
-    local theme_backup="$WORK_DIR/.preserved-user-dist"
+migrate_legacy_user_dist() {
+    # 兼容旧版容器：把 /app/user-dist 迁移到新版面板的 frontends 目录
+    [ -d "$WORK_DIR/user-dist" ] || return 0
+    [ -f "$THEME_DIR/dist/index.html" ] && return 0
 
-    [ ! -d "$theme_backup" ] && return 0
-
-    rm -rf "$WORK_DIR/user-dist"
-    mv "$theme_backup" "$WORK_DIR/user-dist"
-    echo "保留现有 user-dist"
+    mkdir -p "$THEME_DIR"
+    rm -rf "$THEME_DIR/dist"
+    cp -r "$WORK_DIR/user-dist" "$THEME_DIR/dist"
+    write_theme_metadata "migrated"
+    echo "已将旧版 user-dist 迁移到 $THEME_DIR/dist"
 }
 
 apply_extra_user_theme() {
-    [ -z "$NZ_EXTRA_USER_THEME" ] && {
-        restore_preserved_user_theme
-        return 0
-    }
+    migrate_legacy_user_dist
+    [ -z "$NZ_EXTRA_USER_THEME" ] && return 0
 
     local theme_url="$NZ_EXTRA_USER_THEME"
     local theme_zip="$WORK_DIR/extra-user-theme.zip"
     local theme_tmp="$WORK_DIR/.extra-user-theme"
+    local staging="$FRONTENDS_DIR/.$THEME_ID.staging"
     local theme_root
 
     echo "Downloading extra user theme..."
-    rm -rf "$theme_tmp"
+    rm -rf "$theme_tmp" "$staging"
     mkdir -p "$theme_tmp"
 
+    # 下载/解压失败时保留现有主题，不删除已安装内容
     if ! wget -q "$theme_url" -O "$theme_zip"; then
         echo "Warning: extra user theme download failed: $theme_url"
         rm -f "$theme_zip"
         rm -rf "$theme_tmp"
-        restore_preserved_user_theme
         return 0
     fi
 
@@ -182,21 +204,23 @@ apply_extra_user_theme() {
         echo "Warning: extra user theme unzip failed"
         rm -f "$theme_zip"
         rm -rf "$theme_tmp"
-        restore_preserved_user_theme
         return 0
     fi
 
     theme_root=$(detect_theme_root "$theme_tmp")
-    rm -rf "$WORK_DIR/user-dist"
-    mkdir -p "$WORK_DIR/user-dist"
 
-    if cp -r "$theme_root"/. "$WORK_DIR/user-dist/"; then
-        echo "Extra user theme applied: $theme_url"
-        rm -rf "$WORK_DIR/.preserved-user-dist"
-    else
+    # 先写入临时目录（点开头，面板会忽略），完成后再整体替换，避免半成品
+    if ! mkdir -p "$staging/dist" || ! cp -r "$theme_root"/. "$staging/dist/"; then
         echo "Warning: extra user theme copy failed"
-        restore_preserved_user_theme
+        rm -f "$theme_zip"
+        rm -rf "$theme_tmp" "$staging"
+        return 0
     fi
+
+    rm -rf "$THEME_DIR"
+    mv "$staging" "$THEME_DIR"
+    write_theme_metadata "$(TZ='Asia/Shanghai' date +'%Y-%m-%d')"
+    echo "Extra user theme applied: $theme_url"
 
     rm -f "$theme_zip"
     rm -rf "$theme_tmp"
@@ -253,6 +277,18 @@ map $real_ip $final_ip {
     "~.+"   $real_ip;
 }
 
+# 仅对 SPA 页面（index.html 兜底路径）剥离条件请求头，绕过旧版 304→200 bug；
+# 静态资源（/assets/* 等）保留 If-None-Match，让新版面板的 ETag 缓存生效。
+map $uri $pass_if_modified_since {
+    default $http_if_modified_since;
+    "~^(/|/dashboard(/.*)?|/server(/\d+)?)$" "";
+}
+
+map $uri $pass_if_none_match {
+    default $http_if_none_match;
+    "~^(/|/dashboard(/.*)?|/server(/\d+)?)$" "";
+}
+
 server {
     listen 80;
     http2 on;
@@ -271,7 +307,9 @@ server {
         grpc_pass grpc://dashboard;
     }
 
-    location ~* ^/api/v1/ws/(server|terminal|file)(.*)$ {
+    # 所有 WebSocket 路由统一走这里（含新版面板新增的 /api/v1/ws/transfer）
+    location ^~ /api/v1/ws/ {
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header nz-realip $final_ip;
         proxy_set_header CF-Connecting-IP $final_ip;
@@ -284,6 +322,8 @@ server {
     }
 
     location / {
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header nz-realip $final_ip;
         proxy_set_header CF-Connecting-IP $final_ip;
@@ -294,9 +334,8 @@ server {
         proxy_busy_buffers_size 256k;
         proxy_max_temp_file_size 0;
         proxy_pass http://127.0.0.1:8008;
-        # 必备：剥离条件请求头，绕过 Nezha 后端的 304→200 bug
-        proxy_set_header If-Modified-Since "";
-        proxy_set_header If-None-Match "";
+        proxy_set_header If-Modified-Since $pass_if_modified_since;
+        proxy_set_header If-None-Match $pass_if_none_match;
     }
 }
 
@@ -343,7 +382,9 @@ server {
         grpc_pass grpc://dashboard;
     }
 
-    location ~* ^/api/v1/ws/(server|terminal|file)(.*)\$ {
+    # 所有 WebSocket 路由统一走这里（含新版面板新增的 /api/v1/ws/transfer）
+    location ^~ /api/v1/ws/ {
+        proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header nz-realip \$real_ip;
         proxy_set_header CF-Connecting-IP \$real_ip;
@@ -356,6 +397,8 @@ server {
     }
 
     location / {
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host \$host;
         proxy_set_header nz-realip \$real_ip;
         proxy_set_header CF-Connecting-IP \$real_ip;
@@ -366,6 +409,8 @@ server {
         proxy_busy_buffers_size 256k;
         proxy_max_temp_file_size 0;
         proxy_pass http://127.0.0.1:8008;
+        proxy_set_header If-Modified-Since \$pass_if_modified_since;
+        proxy_set_header If-None-Match \$pass_if_none_match;
     }
 }
 SSLEOF
@@ -424,7 +469,6 @@ main() {
 
     setup_ssl
     create_nginx_config
-    preserve_existing_user_theme || true
     download_agent_dashboard
     apply_extra_user_theme
 
@@ -447,7 +491,25 @@ main() {
     nohup ./dashboard-linux-${ARCH} >/dev/null 2>&1 &
 }
 
+ensure_dashboard_running() {
+    pgrep -f "dashboard-linux-${ARCH}" >/dev/null 2>&1 && return 0
+    # 留一点缓冲，避免与 renew.sh 自身的 pkill → 重启 流程竞争
+    sleep 3
+    pgrep -f "dashboard-linux-${ARCH}" >/dev/null 2>&1 && return 0
+    echo "检测到 dashboard 未运行，自动重启"
+    nohup ./dashboard-linux-${ARCH} >/dev/null 2>&1 &
+}
+
 main
+
+# 后台守护：新版面板内置的备份恢复、数据库压缩会主动退出（exit 3）
+# 并期待外部守护进程重新拉起，这里负责兜底
+(
+    while true; do
+        sleep 30
+        ensure_dashboard_running
+    done
+) &
 
 while true; do
     # 仅在配置了 GitHub 备份相关变量时执行备份逻辑

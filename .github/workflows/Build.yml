@@ -57,5 +57,6 @@ jobs:
         uses: docker/build-push-action@v5.1.0
         with:
           push: true
-          platforms: linux/amd64, linux/arm64, linux/arm/v7
+          # 官方 dashboard 只有 amd64/arm64/s390x 的 release，不再构建 armv7
+          platforms: linux/amd64, linux/arm64
           tags: ${{ env.DOCKER_USERNAME }}/${{ secrets.DOCKER_REPO }}:${{ steps.tag.outputs.tag }}

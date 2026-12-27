@@ -27,25 +27,6 @@ is_agent_enabled() {
     [ -n "$IDU" ] && [ -n "$NZ_DOMAIN" ]
 }
 
-preserve_existing_user_theme() {
-    local theme_backup="$WORK_DIR/.preserved-user-dist"
-
-    rm -rf "$theme_backup"
-    [ ! -d "$WORK_DIR/user-dist" ] && return 1
-
-    cp -r "$WORK_DIR/user-dist" "$theme_backup"
-}
-
-restore_preserved_user_theme() {
-    local theme_backup="$WORK_DIR/.preserved-user-dist"
-
-    [ ! -d "$theme_backup" ] && return 0
-
-    rm -rf "$WORK_DIR/user-dist"
-    mv "$theme_backup" "$WORK_DIR/user-dist"
-    echo "保留现有 user-dist"
-}
-
 update_component() {
     local repo="$1" filename="$2" component="$3"
     local local_ver=$(get_local_version "$component")
@@ -64,8 +45,8 @@ dashboard_updated=0
 agent_updated=0
 agent_enabled=0
 
+# 自定义主题存放在 /app/data/frontends，不再受 dashboard 二进制升级影响
 if [ -z "$DASHBOARD_VERSION" ]; then
-    preserve_existing_user_theme || true
     update_component "nezhahq/nezha" "dashboard-linux-${ARCH}.zip" "dashboard" && dashboard_updated=1 || true
 fi
 
@@ -75,12 +56,6 @@ if is_agent_enabled; then
 fi
 
 if [ "$dashboard_updated" -eq 1 ] || [ "$agent_updated" -eq 1 ]; then
-    if [ "$dashboard_updated" -eq 1 ]; then
-        restore_preserved_user_theme
-    else
-        rm -rf "$WORK_DIR/.preserved-user-dist"
-    fi
-
     chmod +x dashboard-linux-${ARCH} 2>/dev/null || true
     [ -f "nezha-agent" ] && chmod +x nezha-agent
     echo "重启服务..."
@@ -103,6 +78,5 @@ if [ "$dashboard_updated" -eq 1 ] || [ "$agent_updated" -eq 1 ]; then
 
     echo "更新完成"
 else
-    rm -rf "$WORK_DIR/.preserved-user-dist"
     echo "已是最新版本"
 fi
